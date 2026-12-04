@@ -16,14 +16,23 @@ def get_global_leaderboard(
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    teams = db.query(Team).order_by(Team.total_points.desc()).all()
+    # sum the daily scores directly instead of relying on Team.total_points,
+    # which is only updated by the evaluator and can get out of sync
+    total = func.coalesce(func.sum(DailyScore.points), 0).label("total")
+    rows = (
+        db.query(Team, total)
+        .outerjoin(DailyScore, DailyScore.team_id == Team.id)
+        .group_by(Team.id)
+        .order_by(total.desc(), Team.name)
+        .all()
+    )
     result = []
-    for i, team in enumerate(teams):
+    for i, (team, points) in enumerate(rows):
         result.append(LeaderboardEntry(
             rank=i + 1,
             team_id=team.id,
             team_name=team.name,
-            total_points=team.total_points,
+            total_points=int(points),
             is_current_team=(team.id == current_user.get("team_id")),
         ))
     return result
