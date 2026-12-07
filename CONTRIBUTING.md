@@ -1,0 +1,1 @@
+This project is developed internally by the Tech Team of the Aachen Data Science Club. External contributions, pull requests, and issue assignments are currently not accepted.
