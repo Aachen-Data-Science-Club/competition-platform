@@ -76,6 +76,20 @@ export default function UploadModel() {
   }
 
   const todayStr = new Date().toISOString().split("T")[0];
+
+  const evaluationDays = (comp.evaluation_days || "")
+  .split(",")
+  .map(day => day.trim())
+  .filter(Boolean);
+
+  const now = new Date();
+
+  const nextDeadline = evaluationDays
+    .map(day => new Date(`${day}T${comp.evaluation_time}:00`))
+    .filter(deadline => deadline > now)
+    .sort((a, b) => a - b)[0];
+
+
   const hasSubmittedToday = submissions.some(
     s => s.submitted_at.split("T")[0] === todayStr
   );
@@ -88,6 +102,17 @@ export default function UploadModel() {
       <div className="page-header">
         <h1>Upload Submission</h1>
         <p>{comp.name}</p>
+        {nextDeadline ? (
+          <p>
+            Next submission deadline:{" "}
+            {nextDeadline.toLocaleString("en-GB", {
+              dateStyle: "long",
+              timeStyle: "short",
+            })}
+          </p>
+        ) : (
+          <p>No upcoming submission deadline scheduled.</p>
+        )}
       </div>
 
       <div className="card">
