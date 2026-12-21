@@ -20,6 +20,7 @@ from api.schemas.team import TeamCreate, TeamOut, MemberOut, MemberCreate
 from api.schemas.team import TeamCreateResult, MemberCreateResult
 from api.schemas.competition import CompetitionCreate, CompetitionUpdate, CompetitionOut
 from api.config import settings
+from api.points import all_team_points
 from ml.evaluator import run_single_evaluation
 
 
@@ -40,13 +41,14 @@ def _recipients(members: list[Member]):
 @router.get("/teams", response_model=list[TeamOut])
 def list_all_teams(admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
     teams = db.query(Team).order_by(Team.name).all()
+    points = all_team_points(db)
     result = []
     for team in teams:
         members = db.query(Member).filter(Member.team_id == team.id).all()
         result.append(TeamOut(
             id=team.id,
             name=team.name,
-            total_points=team.total_points,
+            total_points=points.get(team.id, 0),
             members=[MemberOut.model_validate(m) for m in members],
         ))
     return result

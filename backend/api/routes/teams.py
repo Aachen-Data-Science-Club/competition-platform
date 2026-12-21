@@ -6,6 +6,7 @@ from api.auth import get_current_user
 from api.models.team import Team
 from api.models.member import Member
 from api.schemas.team import TeamOut, TeamNameUpdate, MemberOut
+from api.points import team_points
 
 router = APIRouter(prefix="/api/teams", tags=["teams"])
 
@@ -24,7 +25,7 @@ def get_my_team(current_user: dict = Depends(get_current_user), db: Session = De
     return TeamOut(
         id=team.id,
         name=team.name,
-        total_points=team.total_points,
+        total_points=team_points(db, team.id),
         members=[MemberOut.model_validate(m) for m in members],
     )
 
@@ -48,7 +49,7 @@ def update_team_name(
     return TeamOut(
         id=team.id,
         name=team.name,
-        total_points=team.total_points,
+        total_points=team_points(db, team.id),
         members=[MemberOut.model_validate(m) for m in members],
     )
 
