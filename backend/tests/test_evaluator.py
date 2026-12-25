@@ -1,0 +1,113 @@
+"""From backend/ run: python -m unittest discover -s tests -v"""
+
+import unittest
+from contextlib import redirect_stdout
+from datetime import date, datetime
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from api.models import Base, Competition, DailyScore, Team
+from ml import evaluator
+
+
+class EvaluatorTests(unittest.TestCase):
+    def setUp(self):
+        self.files = Path(self.enterContext(TemporaryDirectory()))
+        self.engine = create_engine("sqlite://")
+        self.addCleanup(self.engine.dispose)
+        Base.metadata.create_all(self.engine)
+        self.db = self.enterContext(Session(self.engine, autoflush=False))
+        self.log = self.enterContext(redirect_stdout(StringIO()))
+        self.comp = Competition(
+            name="Cars", start_date=date(2026, 12, 19), end_date=date(2026, 12, 22),
+            evaluation_days="2026-12-20, 2026-12-22", evaluation_time="20:00",
+            required_predictions=[{"field": "brand", "type": "boolean"}],
+        )
+        self.team = Team(name="A", created_at=datetime(2026, 12, 1))
+        self.db.add_all([self.comp, self.team])
+        self.db.commit()
+        self.labels("2026-12-20", "BMW")
+
+    def labels(self, day, brand):
+        path = self.files / f"{day}.zip"
+        with ZipFile(path, "w") as archive:
+            archive.writestr("labels.csv", f"brand\n{brand}\n")
+        self.comp.evaluation_datasets = {
+            **self.comp.evaluation_datasets, day: {"labeled": str(path)}
+        }
+        self.db.commit()
+
+    def upload(self, utc, csv, team=None):
+        path = self.files / f"predictions-{len(list(self.files.iterdir()))}.csv"
+        path.write_text(csv, encoding="utf-8")
+        # Match the exact representation of SQLite's CURRENT_TIMESTAMP.
+        self.db.execute(text(
+            "INSERT INTO submissions (team_id, competition_id, file_path, submitted_at) "
+            "VALUES (:team, :comp, :path, :utc)"
+        ), dict(team=(team or self.team).id, comp=self.comp.id, path=str(path), utc=utc))
+        self.db.commit()
+        return path
+
+    def tick(self, berlin_time):
+        now = datetime.fromisoformat(berlin_time).replace(tzinfo=evaluator.BERLIN)
+        evaluator.evaluate_if_due(self.db, self.comp, now)
+
+    def test_waits_until_deadline_and_runs_on_the_minute(self):
+        self.upload("2026-12-20 18:59:59", "brand\nBMW\n")
+        self.tick("2026-12-20 19:59:59")
+        self.assertEqual(self.db.query(DailyScore).count(), 0)
+        self.tick("2026-12-20 20:00:30")
+        self.assertEqual(self.db.query(DailyScore).one().points, 100)
+        self.assertNotIn("Catching up", self.log.getvalue())
+
+    def test_catch_up_uses_original_deadline_and_survives_restart(self):
+        self.upload("2026-12-19 10:00:00", "brand\nBMW\n")
+        self.upload("2026-12-20 19:00:00", "brand\nAudi\n")
+        self.tick("2026-12-20 20:05")
+        self.assertIn("Catching up", self.log.getvalue())
+        self.assertIn("20:05", self.log.getvalue())
+        self.db.close()
+        self.db = self.enterContext(Session(self.engine, autoflush=False))
+        self.comp = self.db.query(Competition).one()
+        with patch.object(evaluator, "_read_csv_from_zip") as read:
+            self.tick("2026-12-20 20:06")
+            read.assert_not_called()
+        score = self.db.query(DailyScore).one()
+        self.assertEqual((score.date, score.points), (date(2026, 12, 20), 100))
+
+    def test_unscheduled_day(self):
+        with patch.object(evaluator, "run_single_evaluation") as run:
+            self.tick("2026-12-19 22:00")
+            run.assert_not_called()
+        self.assertEqual(self.db.query(DailyScore).count(), 0)
+
+    def test_different_competition_and_day_do_not_block_evaluation(self):
+        other = Competition(
+            name="Other", start_date=date(2026, 12, 1), end_date=date(2026, 12, 20),
+            required_predictions=[],
+        )
+        self.db.add(other)
+        self.db.flush()
+        for comp, day in [(other, 20), (self.comp, 19)]:
+            self.db.add(DailyScore(
+                team_id=self.team.id, competition_id=comp.id, date=date(2026, 12, day), points=5
+            ))
+        self.upload("2026-12-20 18:59:59", "brand\nBMW\n")
+        self.tick("2026-12-20 20:05")
+        self.assertEqual(self.db.query(DailyScore).count(), 3)
+        self.assertEqual(self.team.total_points, 110)
+
+    def test_retry_after_labels_arrive(self):
+        (self.files / "2026-12-20.zip").unlink()
+        self.upload("2026-12-20 18:10:00", "brand\nBMW\n")
+        self.tick("2026-12-20 20:00")
+        self.assertEqual(self.db.query(DailyScore).count(), 0)
+        self.labels("2026-12-20", "BMW")
+        self.tick("2026-12-20 20:01")
+        self.assertEqual(self.db.query(DailyScore).one().points, 100)

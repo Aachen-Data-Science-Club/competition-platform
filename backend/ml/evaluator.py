@@ -2,7 +2,8 @@ import sys
 import os
 import time
 import math
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import zipfile
 import pandas as pd
 from sqlalchemy import func
@@ -16,6 +17,7 @@ from api.models.team import Team
 from api.models.score import DailyScore
 from api.config import settings
 
+BERLIN = ZoneInfo("Europe/Berlin")
 MAX_CELL_POINTS = 1.0
 
 BOOL_TRUE = {"true", "yes", "y", "t"}
@@ -166,10 +168,16 @@ def _resolve_labeled_zip(active_comp, evaluation_date):
     return None, {}
 
 
-def run_single_evaluation(db, active_comp):
+def _utc_boundary(instant):
+    # SQLite CURRENT_TIMESTAMP uses UTC with no fractional seconds. A bound
+    # ending in ".000000" would also include uploads exactly at the deadline.
+    return instant.astimezone(timezone.utc).replace(tzinfo=None).isoformat(" ", timespec="seconds")
+
+
+def run_single_evaluation(db, active_comp, *, deadline=None):
     print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] STARTING EVALUATION FOR: {active_comp.name}", flush=True)
 
-    evaluation_date = datetime.now().date()
+    evaluation_date = deadline.date() if deadline else datetime.now(BERLIN).date()
     test_data_path, daily_datasets = _resolve_labeled_zip(active_comp, evaluation_date)
     if not test_data_path:
         print(f"Error: no labeled test data configured for {evaluation_date}", flush=True)
@@ -194,15 +202,15 @@ def run_single_evaluation(db, active_comp):
     teams = db.query(Team).all()
 
     for team in teams:
-        latest_submission = (
-            db.query(Submission)
-            .filter(
-                Submission.team_id == team.id,
-                Submission.competition_id == active_comp.id,
-            )
-            .order_by(Submission.submitted_at.desc())
-            .first()
+        submissions = db.query(Submission).filter(
+            Submission.team_id == team.id,
+            Submission.competition_id == active_comp.id,
         )
+        if deadline:
+            submissions = submissions.filter(Submission.submitted_at < _utc_boundary(deadline))
+        latest_submission = submissions.order_by(
+            Submission.submitted_at.desc(), Submission.id.desc()
+        ).first()
 
         if not latest_submission:
             print(f"Team {team.name} has no submission", flush=True)
@@ -309,35 +317,43 @@ def run_single_evaluation(db, active_comp):
             continue
 
 
+def evaluate_if_due(db, comp, now):
+    today = now.date()
+    days = {d.strip() for d in (comp.evaluation_days or "").split(",") if d.strip()}
+    if days and today.isoformat() not in days:
+        return
+
+    scheduled_time = datetime.strptime(comp.evaluation_time, "%H:%M").time()
+    deadline = datetime.combine(today, scheduled_time, BERLIN)
+    if now < deadline:
+        return
+
+    recorded = db.query(DailyScore.id).filter_by(competition_id=comp.id, date=today).first()
+    if recorded:
+        return
+
+    if now.replace(second=0, microsecond=0) > deadline:
+        print(
+            f"Catching up competition {comp.id}: scheduled {deadline:%Y-%m-%d %H:%M}, now {now:%H:%M}",
+            flush=True,
+        )
+    run_single_evaluation(db, comp, deadline=deadline)
+
+
 def run_evaluator():
     print("Evaluator started. Waiting for evaluation times...", flush=True)
 
-    last_evaluated = {}
-
     while True:
         try:
-            now = datetime.now()
-            current_time_str = now.strftime("%H:%M")
-            current_date = now.date()
-
-            db = SessionLocal()
-
-            active_comp = db.query(Competition).filter(Competition.is_active).first()
-
-            if active_comp:
-                eval_days = [d.strip() for d in (active_comp.evaluation_days or "").split(",") if d.strip()]
-                is_eval_day = (not eval_days) or (current_date.isoformat() in eval_days)
-                if is_eval_day and active_comp.evaluation_time == current_time_str:
-                    if last_evaluated.get(active_comp.id) != current_date:
-                        run_single_evaluation(db, active_comp)
-                        last_evaluated[active_comp.id] = current_date
-
-            db.close()
-
+            now = datetime.now(BERLIN)
+            with SessionLocal() as db:
+                active_comp = db.query(Competition).filter(
+                    Competition.start_date <= now.date(), Competition.end_date >= now.date()
+                ).first()
+                if active_comp:
+                    evaluate_if_due(db, active_comp, now)
         except Exception as e:
             print(f"Error during evaluation check: {e}", flush=True)
-            if "db" in locals():
-                db.close()
 
         now = datetime.now()
         seconds_to_sleep = 60 - now.second - (now.microsecond / 1_000_000)
