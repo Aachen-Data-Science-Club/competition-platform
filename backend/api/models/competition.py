@@ -1,7 +1,7 @@
 from sqlalchemy import Column, Integer, String, Text, Date, DateTime, JSON, func
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from sqlalchemy import and_
+from sqlalchemy import and_, ForeignKey, Index
 
 from api.models.database import Base
 
@@ -36,3 +36,16 @@ class Competition(Base):
     def is_active(cls):
         today = date.today()
         return and_(cls.start_date <= today, cls.end_date >= today)
+
+
+class EvaluationRound(Base):
+    """Dates refer to Berlin. Timestamps use UTC, just like submissions."""
+
+    __tablename__ = "evaluation_rounds"
+    __table_args__ = (Index("ix_rounds_due", "completed_at", "deadline"),)
+
+    competition_id = Column(Integer, ForeignKey("competitions.id", ondelete="CASCADE"), primary_key=True)
+    date = Column(Date, primary_key=True)
+    starts_at = Column(DateTime, nullable=False)
+    deadline = Column(DateTime, nullable=False)
+    completed_at = Column(DateTime)

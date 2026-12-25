@@ -9,28 +9,21 @@ export default function AdminCompetitions() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    loadCompetitions();
+    let active = true;
+    api.getCompetitions()
+      .then(data => { if (active) setCompetitions(data); })
+      .catch(err => console.error(err))
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
 
-  async function loadCompetitions() {
-    try {
-      const data = await api.getCompetitions();
-      setCompetitions(data);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function evaluate() {
-    if(!confirm("Evaluate the latest model of each team now? Note that this button is only visible in development mode")) return;
+    if (!confirm("Run all due, unfinished rounds for the active competition?")) return;
     try {
-      await api.evaluate();
-      alert("Evaluated successfully")
-    }
-    catch(err) {
-      alert("Error evaluating")
+      const result = await api.evaluate();
+      alert(result.detail);
+    } catch (err) {
+      alert(err.message || "Error evaluating");
     }
   }
 

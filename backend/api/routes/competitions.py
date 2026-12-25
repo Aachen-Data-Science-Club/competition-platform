@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from api.dependencies import get_db
 from api.auth import get_current_user
-from api.models.competition import Competition
+from api.models.competition import Competition, EvaluationRound
+from api.evaluation_rounds import BERLIN, utc
 from api.models.score import DailyScore
 from api.schemas.competition import CompetitionOut
 from api.schemas.leaderboard import DailyScoreOut
@@ -60,21 +61,12 @@ def download_next_test_data(
     if not comp:
         raise HTTPException(status_code=404, detail="Competition not found")
 
-    now = datetime.now()
-    try:
-        evaluation_time = datetime.strptime(comp.evaluation_time, "%H:%M").time()
-        evaluation_dates = sorted({
-            datetime.strptime(day.strip(), "%Y-%m-%d").date()
-            for day in (comp.evaluation_days or "").split(",")
-            if day.strip()
-        })
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid evaluation schedule")
-
-    next_date = next((
-        day for day in evaluation_dates
-        if day > now.date() or (day == now.date() and evaluation_time > now.time())
-    ), None)
+    next_date = (
+        db.query(EvaluationRound.date)
+        .filter(EvaluationRound.competition_id == comp.id,
+                EvaluationRound.deadline > utc(datetime.now(BERLIN)))
+        .order_by(EvaluationRound.deadline).limit(1).scalar()
+    )
     if next_date is None:
         raise HTTPException(status_code=404, detail="No upcoming evaluation day")
 
