@@ -82,6 +82,17 @@ export default function Sidebar() {
         {user?.is_admin && (
           <div className="nav-section">
             <span className="nav-label">Admin</span>
+            <NavLink
+              to="/admin/introduction"
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 7v14" />
+                <path d="M3 18V5a1 1 0 0 1 1-1h4a4 4 0 0 1 4 4 4 4 0 0 1 4-4h4a1 1 0 0 1 1 1v13" />
+                <path d="M3 18h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5" />
+              </svg>
+              Introduction
+            </NavLink>
             <NavLink to="/admin/teams" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               Teams

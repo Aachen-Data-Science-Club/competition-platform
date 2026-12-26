@@ -10,8 +10,9 @@ import ChallengeInformation from "./pages/ChallengeInformation";
 import Settings from "./pages/Settings";
 import AdminTeams from "./pages/admin/AdminTeams";
 import AdminCompetitions from "./pages/admin/AdminCompetitions";
-
 import AdminChallengeForm from "./pages/admin/AdminChallengeForm";
+import AdminIntroduction from "./pages/admin/AdminIntroduction";
+
 
 function AppLayout({ children }) {
   return (
@@ -61,6 +62,9 @@ function AppRoutes() {
         <Route path="/admin/challenges/new" element={
           <ProtectedRoute adminOnly><AdminChallengeForm /></ProtectedRoute>
         } />
+        <Route path="/admin/introduction"
+        element={<ProtectedRoute adminOnly><AdminIntroduction /></ProtectedRoute>
+        }/>
         <Route path="/admin/challenges/:id" element={
           <ProtectedRoute adminOnly><AdminChallengeForm /></ProtectedRoute>
         } />
