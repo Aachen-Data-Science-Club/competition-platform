@@ -1,7 +1,7 @@
 import secrets
 from datetime import date, timedelta
-from api.models.database import engine, SessionLocal, migrate_legacy_schema
-from api.models import Base, Team, Member, Competition, DailyScore, Submission
+from api.models.database import SessionLocal
+from api.models import Team, Member, Competition, DailyScore, Submission
 
 
 def generate_code(team_name):
@@ -9,8 +9,7 @@ def generate_code(team_name):
 
 
 def seed():
-    migrate_legacy_schema(engine)
-    Base.metadata.create_all(bind=engine)
+
     db = SessionLocal()
 
     if db.query(Team).count() > 0:
@@ -136,7 +135,6 @@ def seed():
         print(f"  {team.name}: {team.total_points} pts")
 
     print("\n=== Access Codes ===")
-    print("Admin code: admin-secret-code")
     all_members = db.query(Member).filter(Member.is_active == True).all()
     for m in all_members:
         print(f"  {m.name} ({m.email}): {m.access_code}")
