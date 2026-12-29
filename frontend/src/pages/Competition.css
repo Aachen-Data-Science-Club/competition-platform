@@ -1,3 +1,107 @@
-.competition-page .card {
-  margin-bottom: 20px;
+.competition-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  contain: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.competition-page .page-header,
+.competition-page .card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.competition-page .page-header {
+  margin-bottom: 0;
+}
+
+.competition-page .tab {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.competition-page .tab.active {
+  color: var(--text-primary);
+}
+
+.competition-page :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.competition-page .stat-label,
+.competition-page th,
+.archive-info p,
+.archive-info dt,
+.score-count {
+  color: var(--text-secondary);
+}
+
+.score-count,
+.archive-info dt {
+  font-size: 13px;
+}
+
+.archive-info .input {
+  width: min(100%, 340px);
+  color-scheme: dark;
+}
+
+.archive-info p {
+  margin-bottom: 16px;
+  white-space: pre-wrap;
+  font-size: 14px;
+}
+
+.archive-info dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 12px 24px;
+  font-size: 14px;
+}
+
+.archive-info dd {
+  margin-top: 4px;
+}
+
+.competition-page .grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 768px) {
+  .competition-page .grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .competition-page .grid-2,
+  .competition-page .grid-3 {
+    gap: 8px;
+  }
+
+  .competition-page .card {
+    padding: 16px;
+  }
+
+  .competition-page .stat-card {
+    padding: 12px 8px;
+    justify-content: space-between;
+  }
+
+  .competition-page .stat-label {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .competition-page .stat-value {
+    font-size: 22px;
+  }
+
+  .competition-page th,
+  .competition-page td {
+    padding: 10px 6px;
+  }
 }
