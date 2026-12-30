@@ -66,14 +66,14 @@ export default function AdminChallengeForm() {
   
   const [dayFiles, setDayFiles] = useState({});
 
-  const [blockedRanges, setBlockedRanges] = useState([]);
+  const [relevant, setRelevant] = useState([]);
   const [defaultStart, setDefaultStart] = useState(today);
   
   useEffect(() => {
     api.getCompetitions().then(comps => {
       const others = comps.filter(c => c.id !== parseInt(id, 10));
-      const relevant = others.filter(c => c.end_date >= today);   
-      setBlockedRanges(relevant.map(c => ({ name: c.name, start: c.start_date, end: c.end_date })));
+      const relevantComps = others.filter(c => c.end_date >= today);
+      setRelevant(relevantComps);
 
       if (isEdit) {
         const comp = comps.find(c => c.id === parseInt(id, 10));
@@ -89,7 +89,7 @@ export default function AdminChallengeForm() {
           setMsg({ text: "Challenge not found", type: "error" });
         }
       } else {
-        const lastEnd = relevant.reduce((m, c) => (c.end_date > m ? c.end_date : m), "");
+        const lastEnd = relevantComps.reduce((m, c) => (c.end_date > m ? c.end_date : m), "");
         const next = lastEnd ? addDays(lastEnd, 1) : today;
         setDefaultStart(next);
         
@@ -229,6 +229,15 @@ export default function AdminChallengeForm() {
   const isStarted = isEdit && Boolean(formData.start_date) && formData.start_date <= today;
   
   const parsedDays = formData.evaluation_days.split(",").map(d => d.trim()).filter(Boolean);
+
+  const blockedRanges = relevant
+    .filter(c => {
+      const start = formData.start_date || formData.end_date;
+      const end = formData.end_date || formData.start_date;
+      if (!start || end < start) return false;
+      return c.start_date <= end && c.end_date >= start;
+    })
+    .map(c => ({ name: c.name, start: c.start_date, end: c.end_date }));
 
   return (
     <div className="page-container">
