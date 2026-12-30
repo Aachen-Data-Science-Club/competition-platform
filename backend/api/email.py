@@ -48,3 +48,72 @@ def send_access_codes(team_name: str, recipients: list[dict]) -> list[str]:
         return [r["email"] for r in recipients]
 
     return failed
+
+
+def _build_evaluation_error_message(
+    competition_name: str,
+    evaluation_date,
+    error_message: str,
+) -> EmailMessage:
+    msg = EmailMessage()
+    msg["Subject"] = f"Evaluation failed: {competition_name}"
+    msg["From"] = settings.SMTP_USER
+    msg["To"] = settings.SMTP_USER
+
+    msg.set_content(
+        f"Evaluation failed for competition: {competition_name}\n"
+        f"Evaluation date: {evaluation_date}\n\n"
+        f"Error details:\n{error_message}\n"
+    )
+
+    return msg
+
+
+def send_evaluation_error(
+    competition_name: str,
+    evaluation_date,
+    error_message: str,
+) -> bool:
+    if not settings.SMTP_HOST:
+        logger.warning(
+            "SMTP not configured, skipping evaluation error email"
+        )
+        return False
+
+    msg = _build_evaluation_error_message(
+        competition_name,
+        evaluation_date,
+        error_message,
+    )
+
+    try:
+        if settings.SMTP_PORT == 465:
+            with smtplib.SMTP_SSL(
+                settings.SMTP_HOST,
+                settings.SMTP_PORT,
+                timeout=20,
+            ) as server:
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(
+                settings.SMTP_HOST,
+                settings.SMTP_PORT,
+                timeout=20,
+            ) as server:
+                server.starttls()
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+
+        logger.info(
+            "Evaluation error email sent for competition '%s'",
+            competition_name,
+        )
+        return True
+
+    except (smtplib.SMTPException, OSError):
+        logger.exception(
+            "Failed to send evaluation error email for competition '%s'",
+            competition_name,
+        )
+        return False

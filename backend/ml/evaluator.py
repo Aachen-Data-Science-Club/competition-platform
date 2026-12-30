@@ -6,7 +6,10 @@ from datetime import datetime
 import zipfile
 import pandas as pd
 from sqlalchemy import func
+from api.email import send_evaluation_error
+import logging
 
+logger = logging.getLogger(__name__)
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.models.database import SessionLocal
@@ -23,13 +26,14 @@ BOOL_FALSE = {"false", "no", "n", "f"}
 ID_COLUMN_NAMES = {"filename", "pure_filename", "id", "sofifa_id"}
 
 
-def _read_csv_from_zip(zip_path):
+def _read_csv_from_zip(zip_path) -> pd.DataFrame:
     with zipfile.ZipFile(zip_path, "r") as z:
         for item in z.infolist():
             if item.filename.endswith(".csv") and "__MACOSX" not in item.filename:
                 with z.open(item.filename) as f:
                     return pd.read_csv(f)
-    return None
+
+    raise ValueError(f"No valid CSV file found in ZIP: {zip_path}")
 
 
 def _normalize_key(val, is_filename=False):
@@ -153,35 +157,73 @@ def _find_join_column(labels_df, sub_df, target_cols):
 
 def _resolve_labeled_zip(active_comp, evaluation_date):
     datasets = active_comp.evaluation_datasets or {}
-    daily = datasets.get(evaluation_date.isoformat(), {})
-    labeled_path = daily.get("labeled") or active_comp.test_data_path
-    if labeled_path and os.path.exists(labeled_path):
-        return labeled_path, daily
+    date_key = evaluation_date.isoformat()
 
-    for date_key in sorted(datasets.keys(), reverse=True):
-        candidate = (datasets.get(date_key) or {}).get("labeled")
-        if candidate and os.path.exists(candidate):
-            return candidate, datasets.get(date_key) or {}
+    eval_days = [
+        d.strip()
+        for d in (active_comp.evaluation_days or "").split(",")
+        if d.strip()
+    ]
 
-    return None, {}
+    # General dataset mode: no evaluation days configured
+    if not eval_days:
+        labeled_path = active_comp.test_data_path
+
+        if labeled_path and os.path.exists(labeled_path):
+            return labeled_path, {}
+
+        raise MissingLabeledDatasetError(
+            f"No general test_data_path configured for competition "
+            f"'{active_comp.name}'"
+        )
+
+    # Per-day dataset mode: only use today's labeled dataset
+    daily = datasets.get(date_key)
+
+    if not daily or not daily.get("labeled"):
+        raise MissingLabeledDatasetError(
+            f"Missing labeled dataset for {date_key} "
+            f"in competition '{active_comp.name}'"
+        )
+
+    labeled_path = daily["labeled"]
+
+    if not os.path.exists(labeled_path):
+        raise MissingLabeledDatasetError(
+            f"Labeled dataset for {date_key} does not exist: {labeled_path}"
+        )
+
+    return labeled_path, daily
+
+class MissingLabeledDatasetError(Exception):
+    pass
 
 
 def run_single_evaluation(db, active_comp):
-    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] STARTING EVALUATION FOR: {active_comp.name}", flush=True)
+    print(
+        f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] "
+        f"STARTING EVALUATION FOR: {active_comp.name}",
+        flush=True
+    )
 
     evaluation_date = datetime.now().date()
-    test_data_path, daily_datasets = _resolve_labeled_zip(active_comp, evaluation_date)
-    if not test_data_path:
-        print(f"Error: no labeled test data configured for {evaluation_date}", flush=True)
-        return
 
     try:
+        test_data_path, daily_datasets = _resolve_labeled_zip(
+            active_comp,
+            evaluation_date
+        )
+        # Read the resolved labeled dataset
         labels_df = _read_csv_from_zip(test_data_path)
-        if labels_df is None:
-            print("Error: test labels csv not found", flush=True)
-            return
-    except Exception as e:
-        print(f"Error loading test data: {e}", flush=True)
+        
+    except MissingLabeledDatasetError as e:
+        logger.error("Evaluation skipped: %s", e, exc_info=True)
+
+        send_evaluation_error(
+            competition_name=active_comp.name,
+            evaluation_date=evaluation_date,
+            error_message=str(e)
+        )
         return
 
     target_specs = _resolve_target_columns(labels_df, active_comp, daily_datasets)
