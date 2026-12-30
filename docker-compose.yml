@@ -17,6 +17,7 @@ services:
       - ENVIRONMENT=development
       - DATA_DIR=/app/data
       - TZ=Europe/Berlin
+      - RUN_SEED=true
 
   frontend:
     build:
@@ -48,3 +49,4 @@ services:
       - ENVIRONMENT=development
       - DATA_DIR=/app/data
       - TZ=Europe/Berlin
+      - RUN_SEED=false

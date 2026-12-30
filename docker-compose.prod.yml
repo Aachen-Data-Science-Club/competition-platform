@@ -17,6 +17,7 @@ services:
       - ./backend/.env
     environment:
       - ENVIRONMENT=production
+      - RUN_SEED=false
       # In prod, you'd ideally use PostgreSQL (e.g. DATABASE_URL=postgresql://user:pass@db:5432/adsc)
       # But sticking to SQLite in a volume for simplicity here:
       - DATABASE_URL=sqlite:////app/db/adsc.db
@@ -55,6 +56,7 @@ services:
       - DATABASE_URL=sqlite:////app/db/adsc.db
       - DATA_DIR=/app/data
       - TZ=Europe/Berlin
+      - RUN_SEED=false
     command: ["python", "ml/evaluator.py"]
 
   caddy:
