@@ -2,6 +2,27 @@ import { useState, useEffect } from "react";
 import { api } from "../api";
 import "./ChallengeInformation.css";
 
+function SubmissionExample({ text }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div>
+      <button type="button" className="submission-example-toggle"
+        aria-expanded={open} aria-controls="submission-example"
+        onClick={() => setOpen(previous => !previous)}>
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" strokeWidth="1.7"
+            fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        {open ? "Hide example" : "Show example"}
+      </button>
+      <pre id="submission-example" hidden={!open} tabIndex={0} aria-label="Submission example">
+        <code>{text}</code>
+      </pre>
+    </div>
+  );
+}
+
 export default function ChallengeInformation() {
   const [comp, setComp] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -160,11 +181,23 @@ export default function ChallengeInformation() {
               ))}
             </div>
           </div>
+
+          {(comp.submission_format?.trim() || comp.submission_example?.trim()) && (
+            <div className="challenge-detail-row">
+              <span className="challenge-detail-label">Submission Format</span>
+              {comp.submission_format?.trim() && (
+                <p className="challenge-detail-value">{comp.submission_format}</p>
+              )}
+              {comp.submission_example?.trim() && (
+                <SubmissionExample key={comp.id} text={comp.submission_example} />
+              )}
+            </div>
+          )}
+
           <div className="data-agreement-button">
             <input type="checkbox" id="agreement-button" 
             checked={isAgreed} 
-            onChange={(e) => setIsAgreed(e.target.checked)}>
-            </input>
+            onChange={(e) => setIsAgreed(e.target.checked)} />
             <label htmlFor="agreement-button"> I agree to use the provided data exclusively for the purposes of this challenge.</label>
             
           </div>

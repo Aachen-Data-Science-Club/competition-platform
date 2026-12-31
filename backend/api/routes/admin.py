@@ -253,6 +253,8 @@ def create_competition(
     comp = Competition(
         name=body.name,
         description=body.description,
+        submission_format=body.submission_format,
+        submission_example=body.submission_example,
         start_date=body.start_date,
         end_date=body.end_date,
         evaluation_time=body.evaluation_time,

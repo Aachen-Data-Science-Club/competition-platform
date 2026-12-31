@@ -20,7 +20,10 @@ def migrate_legacy_schema(engine):
         return
 
     with engine.begin() as connection:
-        columns = {column["name"] for column in inspector.get_columns("competitions")}
+        # Both Docker services can run this check against the same SQLite file.
+        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = {column["name"] for column in inspect(connection).get_columns("competitions")}
         if "required_predictions" not in columns:
             if "classification_schema" in columns:
                 connection.execute(text(
@@ -39,6 +42,13 @@ def migrate_legacy_schema(engine):
             connection.execute(text(
                 "ALTER TABLE competitions ADD COLUMN evaluation_datasets JSON DEFAULT '{}'"
             ))
+
+        # seed.py can insert a Competition before the API runs Alembic.
+        for column in ("submission_format", "submission_example"):
+            if column not in columns:
+                connection.execute(text(
+                    f"ALTER TABLE competitions ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                ))
 
     if inspector.has_table("submissions"):
         sub_columns = {column["name"] for column in inspector.get_columns("submissions")}
