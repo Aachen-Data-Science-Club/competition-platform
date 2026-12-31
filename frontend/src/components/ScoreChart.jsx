@@ -1,4 +1,4 @@
-import { formatDate } from "../performance";
+import { formatDate, scoreScale } from "../performance";
 import "./ScoreChart.css";
 
 export default function ScoreChart({ days }) {
@@ -6,13 +6,14 @@ export default function ScoreChart({ days }) {
 
   const year = days[0].date.slice(0, 4);
   const showYear = days.at(-1).date.slice(0, 4) !== year;
+  const maximum = scoreScale(days);
 
   return (
     <figure className="score-chart">
       <div className="score-scale" aria-hidden="true">
         <span>Points</span>
         {[100, 75, 50, 25, 0].map(tick => (
-          <span key={tick} style={{ bottom: tick + "%" }}>{tick}</span>
+          <span key={tick} style={{ bottom: tick + "%" }}>{maximum * tick / 100}</span>
         ))}
       </div>
       <ol aria-label="Team points by evaluation date" tabIndex={0}>
@@ -22,7 +23,7 @@ export default function ScoreChart({ days }) {
           return (
             <li key={date} title={title} aria-label={title}>
               <div className="score-column">
-                <div className="score-bar" style={{ height: (points ?? 0) + "%" }}>
+                <div className="score-bar" style={{ height: (points ?? 0) * 100 / maximum + "%" }}>
                   <span>{points ?? "—"}</span>
                 </div>
               </div>

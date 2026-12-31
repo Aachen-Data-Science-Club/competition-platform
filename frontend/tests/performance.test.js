@@ -1,8 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { berlinDate, buildSeries, formatDate, getArchive, getEvaluationDays } from "../src/performance.js";
+import { berlinDate, buildSeries, formatDate, getArchive, getEvaluationDays, scoreScale } from "../src/performance.js";
 
 const range = { start_date: "2026-03-28", end_date: "2026-03-30" };
+
+test("the chart fits seeded scores and keeps the normal 0–100 scale", () => {
+  assert.equal(scoreScale([{ points: null }, { points: 0 }]), 100);
+  assert.equal(scoreScale([{ points: 100 }]), 100);
+  assert.equal(scoreScale([{ points: 750 }, { points: 400 }]), 800);
+  assert.equal(scoreScale([{ points: 101 }, { points: null }]), 200);
+});
 
 test("only ended challenges are archived, newest first", () => {
   const ended = { end_date: "2026-03-29", is_active: false };

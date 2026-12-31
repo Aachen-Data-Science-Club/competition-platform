@@ -41,3 +41,9 @@ export function buildSeries(days, scores) {
   const dates = new Set([...days, ...points.keys()]);
   return [...dates].sort().map(date => ({ date, points: points.get(date) ?? null }));
 }
+
+// Older and seeded challenges can award more than 100 points per day.
+export function scoreScale(days) {
+  const peak = days.reduce((max, day) => Math.max(max, day.points ?? 0), 100);
+  return Math.ceil(peak / 100) * 100;
+}
