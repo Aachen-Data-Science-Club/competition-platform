@@ -35,8 +35,13 @@ def save_schedule(db, comp, now):
     cutoff = utc(now)
     existing = db.query(EvaluationRound).filter_by(competition_id=comp.id)
     frozen = existing.filter(EvaluationRound.deadline <= cutoff).order_by(EvaluationRound.date.desc()).first()
+    # A newly added past date never ran. Preserve the open window, including
+    # its original lower bound when earlier rounds predate the migration.
+    previous = frozen.deadline if frozen else db.query(EvaluationRound.starts_at).filter(
+        EvaluationRound.competition_id == comp.id, EvaluationRound.starts_at <= cutoff,
+        EvaluationRound.deadline > cutoff,
+    ).scalar()
     existing.filter(EvaluationRound.deadline > cutoff).delete(synchronize_session="fetch")
-    previous = frozen.deadline if frozen else None
     for row in schedule(comp):
         if frozen and row["date"] <= frozen.date:
             continue

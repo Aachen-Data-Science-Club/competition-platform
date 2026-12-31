@@ -165,6 +165,8 @@ def _round_labels(comp, day):
     required = {field["field"].strip().lower() for field in comp.required_predictions or []}
     if not targets or not required.issubset({name.strip().lower() for name in targets}):
         raise ValueError(f"Missing target columns for {day}")
+    if not labels[list(targets)].notna().any().any():
+        raise ValueError(f"No target values for {day}")
     return labels, targets
 
 
@@ -320,6 +322,11 @@ def evaluate_due_rounds(db, now, competition_id=None):
             db.rollback()
             print(f"Evaluation failed for {key}, will retry: {exc}", flush=True)
     return count
+
+
+def run_single_evaluation(db, active_comp):
+    """Run the admin trigger for one competition, respecting its deadlines."""
+    return evaluate_due_rounds(db, datetime.now(BERLIN), active_comp.id)
 
 
 def run_evaluator():

@@ -85,6 +85,16 @@ class EvaluatorTests(unittest.TestCase):
         score = self.db.query(DailyScore).one()
         self.assertEqual((score.date, score.points), (date(2026, 12, 20), 100))
 
+    def test_manual_trigger_respects_the_deadline_and_does_not_rescore(self):
+        self.upload("2026-12-19 10:00:00", "brand\nBMW\n")
+        with patch.object(evaluator, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 20, 19, 59, tzinfo=BERLIN)
+            self.assertEqual(evaluator.run_single_evaluation(self.db, self.comp), 0)
+            clock.now.return_value = datetime(2026, 12, 20, 20, 5, tzinfo=BERLIN)
+            self.assertEqual(evaluator.run_single_evaluation(self.db, self.comp), 1)
+            self.assertEqual(evaluator.run_single_evaluation(self.db, self.comp), 0)
+        self.assertEqual(self.db.query(DailyScore).one().points, 100)
+
     def test_unscheduled_day(self):
         with patch.object(evaluator, "_evaluate_round") as run:
             self.tick("2026-12-19 22:00")
@@ -194,6 +204,23 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(first.deadline, datetime(2026, 12, 20, 19))
         self.assertEqual(second.starts_at, first.deadline)
         self.assertEqual(second.deadline, datetime(2026, 12, 22, 20))
+
+    def test_past_date_added_later_cannot_discard_an_upload(self):
+        self.upload("2026-12-19 10:00:00", "brand\nBMW\n")
+        self.comp.evaluation_days = "2026-12-19,2026-12-20,2026-12-22"
+        save_schedule(self.db, self.comp, datetime(2026, 12, 20, 12, tzinfo=BERLIN))
+        self.db.commit()
+        self.assertEqual(self.tick("2026-12-20 20:05"), 1)
+        self.assertEqual(self.db.query(DailyScore).one().points, 100)
+
+    def test_missing_target_values_keep_round_open_until_labels_are_fixed(self):
+        self.labels("2026-12-20", "NaN")
+        self.upload("2026-12-19 10:00:00", "brand\nBMW\n")
+        self.assertEqual(self.tick("2026-12-20 20:05"), 0)
+        self.assertEqual(self.db.query(DailyScore).count(), 0)
+        self.labels("2026-12-20", "BMW")
+        self.assertEqual(self.tick("2026-12-20 20:06"), 1)
+        self.assertEqual(self.db.query(DailyScore).one().points, 100)
 
     def test_daily_schedule_across_summer_time_change(self):
         self.comp.start_date = date(2026, 3, 28)

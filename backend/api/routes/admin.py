@@ -21,7 +21,7 @@ from api.schemas.team import TeamCreate, TeamOut, MemberOut, MemberCreate
 from api.schemas.team import TeamCreateResult, MemberCreateResult
 from api.schemas.competition import CompetitionCreate, CompetitionUpdate, CompetitionOut
 from api.config import settings
-from ml.evaluator import evaluate_due_rounds
+from ml.evaluator import run_single_evaluation
 
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -461,7 +461,7 @@ def evaluate(db: Session = Depends(get_db), admin: dict = Depends(require_admin)
     active_comp = db.query(Competition).filter(Competition.is_active).first()
     if not active_comp:
         raise HTTPException(status_code=400, detail="No active competition found")
-    count = evaluate_due_rounds(db, datetime.now(BERLIN), active_comp.id)
+    count = run_single_evaluation(db, active_comp)
     return {"detail": f"Completed {count} due evaluation round(s)"}
 
 from api.models.submission import Submission

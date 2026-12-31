@@ -1,5 +1,6 @@
 """Persist evaluation deadlines and prevent duplicate team scores."""
 
+import warnings
 from datetime import datetime
 
 import sqlalchemy as sa
@@ -44,7 +45,15 @@ def upgrade():
     rounds = sa.Table("evaluation_rounds", meta, autoload_with=conn)
     existing = set(conn.execute(sa.select(rounds.c.competition_id, rounds.c.date)))
     for comp in conn.execute(sa.select(competitions).where(competitions.c.end_date >= today)):
-        rows = [r for r in schedule(comp) if r["date"] >= today and (comp.id, r["date"]) not in existing]
+        try:
+            rows = [r for r in schedule(comp) if r["date"] >= today and (comp.id, r["date"]) not in existing]
+        except (ValueError, TypeError) as exc:
+            # Older versions accepted free-text dates. Do not invent deadlines.
+            warnings.warn(
+                f"Invalid schedule for competition {comp.id}. Correct and save it in the admin panel "
+                f"to enable evaluation: {exc}"
+            )
+            continue
         if rows:
             conn.execute(rounds.insert(), rows)
 
