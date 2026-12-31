@@ -2,7 +2,7 @@ import sys
 import os
 import time
 import math
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import zipfile
 import pandas as pd
 from sqlalchemy import func
@@ -10,11 +10,11 @@ from sqlalchemy import func
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.models.database import SessionLocal
-from api.models.competition import Competition
+from api.models.competition import Competition, EvaluationRound
+from api.evaluation_rounds import BERLIN, utc
 from api.models.submission import Submission
 from api.models.team import Team
 from api.models.score import DailyScore
-from api.config import settings
 
 MAX_CELL_POINTS = 1.0
 
@@ -151,193 +151,193 @@ def _find_join_column(labels_df, sub_df, target_cols):
     return None, None, False
 
 
-def _resolve_labeled_zip(active_comp, evaluation_date):
-    datasets = active_comp.evaluation_datasets or {}
-    daily = datasets.get(evaluation_date.isoformat(), {})
-    labeled_path = daily.get("labeled") or active_comp.test_data_path
-    if labeled_path and os.path.exists(labeled_path):
-        return labeled_path, daily
+def _round_labels(comp, day):
+    datasets = comp.evaluation_datasets or {}
+    daily = datasets.get(day.isoformat(), {})
+    # A legacy shared file is only valid if there are no round-specific files.
+    path = daily.get("labeled") if datasets else comp.test_data_path
+    if not path:
+        raise ValueError(f"No labels configured for {day}")
+    labels = _read_csv_from_zip(path)
+    if labels is None or labels.empty:
+        raise ValueError(f"No label rows for {day}")
+    targets = _resolve_target_columns(labels, comp, daily)
+    required = {field["field"].strip().lower() for field in comp.required_predictions or []}
+    if not targets or not required.issubset({name.strip().lower() for name in targets}):
+        raise ValueError(f"Missing target columns for {day}")
+    if not labels[list(targets)].notna().any().any():
+        raise ValueError(f"No target values for {day}")
+    return labels, targets
 
-    for date_key in sorted(datasets.keys(), reverse=True):
-        candidate = (datasets.get(date_key) or {}).get("labeled")
-        if candidate and os.path.exists(candidate):
-            return candidate, datasets.get(date_key) or {}
 
-    return None, {}
+def _score_predictions(labels_df, target_specs, sub_df):
+    target_cols = list(target_specs)
+    label_rows = labels_df.to_dict("records")
+    sub_col_map = {c.strip().lower(): c for c in sub_df.columns}
+    sub_rows = sub_df.to_dict("records")
+
+    true_key_col, sub_key_col, is_filename = _find_join_column(labels_df, sub_df, target_cols)
+
+    if true_key_col and sub_key_col:
+        true_records = {}
+        for row in label_rows:
+            k = _normalize_key(row[true_key_col], is_filename)
+            if k:
+                true_records[k] = row
+        sub_records = {}
+        for row in sub_rows:
+            k = _normalize_key(row[sub_key_col], is_filename)
+            if k:
+                sub_records[k] = row
+    else:
+        true_records = {i: row for i, row in enumerate(label_rows)}
+        sub_records = {i: row for i, row in enumerate(sub_rows)}
+
+    total_correct = 0.0
+    total_cells = 0
+    total_matches = 0
+    column_correct = {col: 0.0 for col in target_cols}
+    column_totals = {col: 0 for col in target_cols}
+
+    for key, true_row in true_records.items():
+        sub_row = sub_records.get(key)
+        if sub_row is not None:
+            total_matches += 1
+        for col in target_cols:
+            if pd.isna(true_row[col]):
+                continue
+            total_cells += 1
+            column_totals[col] += 1
+            if sub_row is None:
+                continue
+            sub_col = sub_col_map.get(col.strip().lower())
+            if sub_col is None:
+                continue
+            cell_score = score_cell(sub_row[sub_col], true_row[col], target_specs.get(col))
+            total_correct += cell_score
+            column_correct[col] += cell_score
+
+    percentage = (total_correct / total_cells) * 100.0 if total_cells > 0 else 0.0
+    points = int(round(percentage))
+    details = {
+        "matched_rows": total_matches,
+        "total_cells": total_cells,
+        "accuracy_percent": round(percentage, 2),
+        "target_columns": {
+            col: round((column_correct[col] / column_totals[col]) * 100.0, 2) if column_totals[col] > 0 else 0.0
+            for col in target_cols
+        },
+    }
+    return points, details
+
+
+def _boundary(utc_time):
+    # Match SQLite CURRENT_TIMESTAMP. A ".000000" suffix would incorrectly
+    # include a submission at the exact end of a half-open interval.
+    return utc_time.isoformat(" ", timespec="seconds")
+
+
+def _team_result(db, team_id, slot, labels, targets):
+    submissions = db.query(Submission).filter(
+        Submission.team_id == team_id,
+        Submission.competition_id == slot.competition_id,
+        Submission.submitted_at >= _boundary(slot.starts_at),
+        Submission.submitted_at < _boundary(slot.deadline),
+    ).order_by(Submission.submitted_at.desc(), Submission.id.desc())
+
+    required = {name.strip().lower() for name in targets}
+    for submission in submissions:
+        try:
+            predictions = pd.read_csv(submission.file_path)
+        except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
+            continue
+        if predictions.empty or not required.issubset({c.strip().lower() for c in predictions}):
+            continue
+        points, details = _score_predictions(labels, targets, predictions)
+        return points, {**details, "submission_id": submission.id}
+    return 0, {"reason": "no_valid_submission"}
+
+
+def _evaluate_round(db, slot, now):
+    comp = db.get(Competition, slot.competition_id)
+    labels, targets = _round_labels(comp, slot.date)
+    recorded = db.query(DailyScore.team_id).filter_by(competition_id=comp.id, date=slot.date)
+    teams = db.query(Team).filter(
+        Team.created_at < _boundary(slot.deadline), ~Team.id.in_(recorded)
+    ).all()
+
+    # Build results before writing so that CSV processing does not hold a
+    # SQLite write lock. Existing scores from a partial run are immutable.
+    results = []
+    for team in teams:
+        points, details = _team_result(db, team.id, slot, labels, targets)
+        results.append(DailyScore(
+            competition_id=comp.id, date=slot.date, team_id=team.id, points=points, details=details
+        ))
+
+    # Claim and save in one transaction. A concurrent worker can only win
+    # once. Any failure rolls the completion marker back along with the scores.
+    claimed = db.query(EvaluationRound).filter_by(
+        competition_id=comp.id, date=slot.date, completed_at=None, deadline=slot.deadline
+    ).update({"completed_at": utc(now)}, synchronize_session=False)
+    if not claimed:
+        db.rollback()
+        return False
+
+    db.add_all(results)
+    db.flush()
+    if teams:
+        totals = dict(
+            db.query(DailyScore.team_id, func.sum(DailyScore.points))
+            .filter(DailyScore.team_id.in_([t.id for t in teams]))
+            .group_by(DailyScore.team_id).all()
+        )
+        for team in teams:
+            team.total_points = int(totals[team.id])
+    db.commit()
+    return True
+
+
+def evaluate_due_rounds(db, now, competition_id=None):
+    due = db.query(EvaluationRound.competition_id, EvaluationRound.date).filter(
+        EvaluationRound.completed_at.is_(None), EvaluationRound.deadline <= utc(now)
+    )
+    if competition_id is not None:
+        due = due.filter_by(competition_id=competition_id)
+
+    count = 0
+    for comp_id, day in due.order_by(EvaluationRound.deadline).all():
+        key = f"competition {comp_id} on {day}"
+        try:
+            slot = db.get(EvaluationRound, (comp_id, day))
+            if not slot or slot.completed_at is not None:
+                continue
+            scheduled = slot.deadline.replace(tzinfo=timezone.utc).astimezone(BERLIN)
+            if utc(now) >= slot.deadline + timedelta(minutes=1):
+                print(f"Catching up {key}: scheduled {scheduled:%H:%M}, now {now:%Y-%m-%d %H:%M}", flush=True)
+            if _evaluate_round(db, slot, now):
+                print(f"Completed {key}", flush=True)
+                count += 1
+        except Exception as exc:
+            db.rollback()
+            print(f"Evaluation failed for {key}, will retry: {exc}", flush=True)
+    return count
 
 
 def run_single_evaluation(db, active_comp):
-    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] STARTING EVALUATION FOR: {active_comp.name}", flush=True)
-
-    evaluation_date = datetime.now().date()
-    test_data_path, daily_datasets = _resolve_labeled_zip(active_comp, evaluation_date)
-    if not test_data_path:
-        print(f"Error: no labeled test data configured for {evaluation_date}", flush=True)
-        return
-
-    try:
-        labels_df = _read_csv_from_zip(test_data_path)
-        if labels_df is None:
-            print("Error: test labels csv not found", flush=True)
-            return
-    except Exception as e:
-        print(f"Error loading test data: {e}", flush=True)
-        return
-
-    target_specs = _resolve_target_columns(labels_df, active_comp, daily_datasets)
-    target_cols = list(target_specs.keys())
-    if not target_cols:
-        print("Error: no target columns found for evaluation", flush=True)
-        return
-
-    label_rows = labels_df.to_dict("records")
-    teams = db.query(Team).all()
-
-    for team in teams:
-        latest_submission = (
-            db.query(Submission)
-            .filter(
-                Submission.team_id == team.id,
-                Submission.competition_id == active_comp.id,
-            )
-            .order_by(Submission.submitted_at.desc())
-            .first()
-        )
-
-        if not latest_submission:
-            print(f"Team {team.name} has no submission", flush=True)
-            continue
-
-        try:
-            sub_df = pd.read_csv(latest_submission.file_path)
-            sub_col_map = {c.strip().lower(): c for c in sub_df.columns}
-            sub_rows = sub_df.to_dict("records")
-
-            true_key_col, sub_key_col, is_filename = _find_join_column(labels_df, sub_df, target_cols)
-
-            if true_key_col and sub_key_col:
-                true_records = {}
-                for row in label_rows:
-                    k = _normalize_key(row[true_key_col], is_filename)
-                    if k:
-                        true_records[k] = row
-                sub_records = {}
-                for row in sub_rows:
-                    k = _normalize_key(row[sub_key_col], is_filename)
-                    if k:
-                        sub_records[k] = row
-            else:
-                true_records = {i: row for i, row in enumerate(label_rows)}
-                sub_records = {i: row for i, row in enumerate(sub_rows)}
-
-            total_correct = 0.0
-            total_cells = 0
-            total_matches = 0
-            column_correct = {col: 0.0 for col in target_cols}
-            column_totals = {col: 0 for col in target_cols}
-
-            for key, true_row in true_records.items():
-                sub_row = sub_records.get(key)
-                if sub_row is not None:
-                    total_matches += 1
-                for col in target_cols:
-                    if pd.isna(true_row[col]):
-                        continue
-                    total_cells += 1
-                    column_totals[col] += 1
-                    if sub_row is None:
-                        continue
-                    sub_col = sub_col_map.get(col.strip().lower())
-                    if sub_col is None:
-                        continue
-                    cell_score = score_cell(sub_row[sub_col], true_row[col], target_specs.get(col))
-                    total_correct += cell_score
-                    column_correct[col] += cell_score
-
-            percentage = (total_correct / total_cells) * 100.0 if total_cells > 0 else 0.0
-            points = int(round(percentage))
-            details = {
-                "matched_rows": total_matches,
-                "total_cells": total_cells,
-                "accuracy_percent": round(percentage, 2),
-                "target_columns": {
-                    col: round((column_correct[col] / column_totals[col]) * 100.0, 2) if column_totals[col] > 0 else 0.0
-                    for col in target_cols
-                },
-            }
-
-            print(
-                f"Team {team.name} scored {points} points ({percentage:.2f}%, {total_matches} matches, targets: {target_cols})",
-                flush=True,
-            )
-
-            existing_score = (
-                db.query(DailyScore)
-                .filter(
-                    DailyScore.competition_id == active_comp.id,
-                    DailyScore.team_id == team.id,
-                    DailyScore.date == evaluation_date,
-                )
-                .first()
-            )
-
-            if existing_score:
-                existing_score.points = points
-                existing_score.details = details
-            else:
-                new_score = DailyScore(
-                    competition_id=active_comp.id,
-                    team_id=team.id,
-                    points=points,
-                    date=evaluation_date,
-                    details=details,
-                )
-                db.add(new_score)
-
-            db.flush()
-            team.total_points = int(
-                db.query(func.sum(DailyScore.points))
-                .filter(DailyScore.team_id == team.id)
-                .scalar()
-                or 0
-            )
-            db.commit()
-
-        except Exception as e:
-            db.rollback()
-            print(f"Team {team.name}: Submission evaluation failed ({e})", flush=True)
-            continue
+    """Run the admin trigger for one competition, respecting its deadlines."""
+    return evaluate_due_rounds(db, datetime.now(BERLIN), active_comp.id)
 
 
 def run_evaluator():
     print("Evaluator started. Waiting for evaluation times...", flush=True)
 
-    last_evaluated = {}
-
     while True:
         try:
-            now = datetime.now()
-            current_time_str = now.strftime("%H:%M")
-            current_date = now.date()
-
-            db = SessionLocal()
-
-            active_comp = db.query(Competition).filter(Competition.is_active).first()
-
-            if active_comp:
-                eval_days = [d.strip() for d in (active_comp.evaluation_days or "").split(",") if d.strip()]
-                is_eval_day = (not eval_days) or (current_date.isoformat() in eval_days)
-                if is_eval_day and active_comp.evaluation_time == current_time_str:
-                    if last_evaluated.get(active_comp.id) != current_date:
-                        run_single_evaluation(db, active_comp)
-                        last_evaluated[active_comp.id] = current_date
-
-            db.close()
-
+            with SessionLocal() as db:
+                evaluate_due_rounds(db, datetime.now(BERLIN))
         except Exception as e:
             print(f"Error during evaluation check: {e}", flush=True)
-            if "db" in locals():
-                db.close()
 
         now = datetime.now()
         seconds_to_sleep = 60 - now.second - (now.microsecond / 1_000_000)

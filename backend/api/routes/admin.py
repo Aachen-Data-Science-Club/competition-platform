@@ -6,14 +6,15 @@ import zipfile
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from api.dependencies import get_db
 from api.auth import require_admin
 from api.email import send_access_codes
 from api.models.team import Team
 from api.models.member import Member
-from api.models.competition import Competition
+from api.models.competition import Competition, EvaluationRound
+from api.evaluation_rounds import BERLIN, save_schedule
 from api.models.score import DailyScore
 from api.models.submission import Submission
 from api.schemas.team import TeamCreate, TeamOut, MemberOut, MemberCreate
@@ -25,6 +26,13 @@ from ml.evaluator import run_single_evaluation
 
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+def _save_schedule(db, comp):
+    try:
+        save_schedule(db, comp, datetime.now(BERLIN))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid evaluation schedule") from exc
 
 
 def generate_access_code(team_name: str) -> str:
@@ -254,6 +262,7 @@ def create_competition(
         required_predictions=[f.model_dump() for f in body.required_predictions],
     )
     db.add(comp)
+    _save_schedule(db, comp)
     db.commit()
     db.refresh(comp)
     return comp
@@ -305,6 +314,8 @@ def update_competition(
             value = [f.model_dump() if hasattr(f, "model_dump") else f for f in value]
         setattr(comp, field, value)
 
+    if body.model_fields_set & {"start_date", "end_date", "evaluation_days", "evaluation_time"}:
+        _save_schedule(db, comp)
     db.commit()
     db.refresh(comp)
     return comp
@@ -428,6 +439,7 @@ def delete_competition(
         raise HTTPException(status_code=404, detail="Competition not found")
     
     db.query(DailyScore).filter(DailyScore.competition_id == competition_id).delete()
+    db.query(EvaluationRound).filter_by(competition_id=competition_id).delete()
     db.query(Submission).filter(Submission.competition_id == competition_id).delete()
     old_files = [comp.training_data_path, comp.test_data_path]
     db.delete(comp)
@@ -451,8 +463,8 @@ def evaluate(db: Session = Depends(get_db), admin: dict = Depends(require_admin)
     active_comp = db.query(Competition).filter(Competition.is_active).first()
     if not active_comp:
         raise HTTPException(status_code=400, detail="No active competition found")
-    run_single_evaluation(db, active_comp)
-    return {"detail": "Evaluation triggered successfully"}
+    count = run_single_evaluation(db, active_comp)
+    return {"detail": f"Completed {count} due evaluation round(s)"}
 
 from api.models.submission import Submission
 from fastapi.responses import FileResponse
