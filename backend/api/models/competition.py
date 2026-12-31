@@ -12,6 +12,8 @@ class Competition(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(256), nullable=False)
     description = Column(Text, default="")
+    submission_format = Column(Text, nullable=False, default="", server_default="")
+    submission_example = Column(Text, nullable=False, default="", server_default="")
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
     evaluation_time = Column(String(5), default="20:00")

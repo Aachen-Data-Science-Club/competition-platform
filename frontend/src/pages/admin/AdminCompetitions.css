@@ -85,3 +85,52 @@
   font-size: 13px;
   color: var(--text-muted);
 }
+
+.example-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.example-switch input {
+  appearance: none;
+  width: 30px;
+  height: 18px;
+  border-radius: 12px;
+  padding: 3px;
+  background: #555;
+  cursor: pointer;
+}
+
+.example-switch input::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+}
+
+.example-switch input:checked {
+  background: var(--accent);
+}
+
+.example-switch input:checked::before {
+  transform: translateX(12px);
+}
+
+.example-switch input:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 3px;
+}
+
+.example-input {
+  display: block;
+  margin-top: 8px;
+  font: 14px/1.55 monospace;
+  resize: vertical;
+}

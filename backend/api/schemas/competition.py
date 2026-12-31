@@ -1,8 +1,8 @@
 import re
 from datetime import date
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, field_validator, model_validator
 
 
 _TIME_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -34,10 +34,16 @@ def _validate_schema(fields: list[ClassificationField]) -> list[ClassificationFi
     return fields
 
 
+# Keep CSV spacing and line breaks intact, but treat whitespace alone as no example.
+SubmissionExample = Annotated[str, AfterValidator(lambda text: text if text.strip() else "")]
+
+
 class CompetitionOut(BaseModel):
     id: int
     name: str
     description: str
+    submission_format: str
+    submission_example: str
     start_date: date
     end_date: date
     evaluation_time: str
@@ -54,6 +60,8 @@ class CompetitionOut(BaseModel):
 class CompetitionCreate(BaseModel):
     name: str
     description: str = ""
+    submission_format: str = ""
+    submission_example: SubmissionExample = ""
     start_date: date
     end_date: date
     evaluation_time: str = "20:00"
@@ -78,6 +86,8 @@ class CompetitionCreate(BaseModel):
 class CompetitionUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
+    submission_format: str = ""
+    submission_example: SubmissionExample = ""
     start_date: date | None = None
     end_date: date | None = None
     evaluation_time: str | None = None

@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import JSZip from "jszip";
 import { api } from "../../api";
 import "./AdminCompetitions.css";
 import Toast from "../../components/Toast";
@@ -20,6 +19,8 @@ function toPayload(f) {
   return {
     name: f.name.trim(),
     description: f.description,
+    submission_format: f.submission_format,
+    submission_example: f.includeExample && f.submission_example.trim() ? f.submission_example : "",
     start_date: f.start_date,
     end_date: f.end_date,
     evaluation_time: f.evaluation_time,
@@ -57,6 +58,9 @@ export default function AdminChallengeForm() {
   const [formData, setFormData] = useState({
     name: "",
     description: "",
+    submission_format: "",
+    includeExample: false,
+    submission_example: "",
     start_date: "",
     end_date: "",
     evaluation_time: "20:00",
@@ -80,6 +84,9 @@ export default function AdminChallengeForm() {
         if (comp) {
           setFormData({
             name: comp.name, description: comp.description,
+            submission_format: comp.submission_format ?? "",
+            includeExample: Boolean(comp.submission_example?.trim()),
+            submission_example: comp.submission_example ?? "",
             start_date: comp.start_date, end_date: comp.end_date,
             evaluation_time: comp.evaluation_time,
             evaluation_days: comp.evaluation_days || "",
@@ -96,6 +103,9 @@ export default function AdminChallengeForm() {
         setFormData({
           name: "",
           description: "",
+          submission_format: "",
+          includeExample: false,
+          submission_example: "",
           start_date: next,
           end_date: "",
           evaluation_time: "20:00",
@@ -118,6 +128,9 @@ export default function AdminChallengeForm() {
     setFormData(prev => ({
       name: "",
       description: "",
+      submission_format: "",
+      includeExample: false,
+      submission_example: "",
       start_date: isEdit
         ? ((prev.start_date && prev.start_date <= today) ? prev.start_date : "")
         : defaultStart,
@@ -253,6 +266,27 @@ export default function AdminChallengeForm() {
             <textarea className="input" rows={4} value={formData.description}
               onChange={(e) => updateField("description", e.target.value)}
               style={{ resize: "vertical" }} />
+          </div>
+          <div className="form-group">
+            <label className="label" htmlFor="submission-format">Submission Format (optional)</label>
+            <textarea id="submission-format" className="input" rows={3}
+              value={formData.submission_format}
+              onChange={(e) => updateField("submission_format", e.target.value)}
+              placeholder="Describe the columns and expected values."
+              style={{ resize: "vertical" }} />
+          </div>
+          <div className="form-group">
+            <label className="example-switch">
+              <input type="checkbox" role="switch" checked={formData.includeExample}
+                onChange={(e) => updateField("includeExample", e.target.checked)} />
+              Include example
+            </label>
+            {formData.includeExample && (
+              <textarea className="input example-input" rows={4} aria-label="Submission example"
+                spellCheck={false} wrap="off" value={formData.submission_example}
+                onChange={(e) => updateField("submission_example", e.target.value)}
+                placeholder="Paste a CSV header and a few example rows." />
+            )}
           </div>
           <div className="grid-2">
             <div className="form-group">
