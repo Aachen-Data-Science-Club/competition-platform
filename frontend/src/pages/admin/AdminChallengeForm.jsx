@@ -68,6 +68,8 @@ export default function AdminChallengeForm() {
 
   const [blockedRanges, setBlockedRanges] = useState([]);
   const [defaultStart, setDefaultStart] = useState(today);
+  // start date as stored on the server; the lock depends on this, not on the field value
+  const [savedStartDate, setSavedStartDate] = useState("");
   
   useEffect(() => {
     api.getCompetitions().then(comps => {
@@ -78,6 +80,7 @@ export default function AdminChallengeForm() {
       if (isEdit) {
         const comp = comps.find(c => c.id === parseInt(id, 10));
         if (comp) {
+          setSavedStartDate(comp.start_date);
           setFormData({
             name: comp.name, description: comp.description,
             start_date: comp.start_date, end_date: comp.end_date,
@@ -115,17 +118,17 @@ export default function AdminChallengeForm() {
 
   function handleResetForm() {
     if (!window.confirm("Are you sure you want to clear all form fields?")) return;
-    setFormData(prev => ({
+    setFormData({
       name: "",
       description: "",
       start_date: isEdit
-        ? ((prev.start_date && prev.start_date <= today) ? prev.start_date : "")
+        ? ((savedStartDate && savedStartDate <= today) ? savedStartDate : "")
         : defaultStart,
       end_date: "",
       evaluation_time: "20:00",
       evaluation_days: "",
       required_predictions: [{ field: "", type: "boolean" }],
-    }));
+    });
     setTrainingFile(null);
     setDayFiles({});
   }
@@ -226,7 +229,7 @@ export default function AdminChallengeForm() {
 
   if (loading) return <div className="page-container"><p>Loading...</p></div>;
 
-  const isStarted = isEdit && Boolean(formData.start_date) && formData.start_date <= today;
+  const isStarted = isEdit && Boolean(savedStartDate) && savedStartDate <= today;
   
   const parsedDays = formData.evaluation_days.split(",").map(d => d.trim()).filter(Boolean);
 
